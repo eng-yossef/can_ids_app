@@ -56,7 +56,7 @@ class _HomePageState extends State<HomePage>
     loadData();
 
     timer = Timer.periodic(
-      const Duration(milliseconds: 500),
+      const Duration(milliseconds: 100),
       (_) => loadData(),
     );
 
@@ -225,10 +225,30 @@ class _HomePageState extends State<HomePage>
 
   // ---------- Main Dashboard ----------
   Widget _buildDashboard(Size size) {
-    final canData = data!;
-    final isNormal = canData.prediction.toLowerCase() == 'normal';
-    final statusColor = isNormal ? Colors.greenAccent : Colors.redAccent;
-    final statusText = isNormal ? 'NORMAL' : 'ANOMALY';
+final canData = data!;
+final prediction = canData.prediction.toLowerCase();
+
+late Color statusColor;
+late String statusText;
+
+switch (prediction) {
+  case 'normal':
+    statusColor = Colors.greenAccent;
+    statusText = 'NORMAL';
+    break;
+  case 'fuzz':
+    statusColor = Colors.orangeAccent;
+    statusText = 'FUZZ';
+    break;
+  case 'dos':
+    statusColor = Colors.redAccent;
+    statusText = 'DOS';
+    break;
+  default:
+    statusColor = Colors.grey;
+    statusText = 'UNKNOWN';
+}
+
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 20),
