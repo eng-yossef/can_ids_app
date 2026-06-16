@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-
 import 'models/can_data.dart';
 import 'services/api_service.dart';
 
@@ -43,22 +40,15 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   CanData? data;
-  Timer? timer;
-  bool _isLoading = false;
+  StreamSubscription<CanData>? _subscription;
+  bool _isConnected = false;
 
-  // Animation for the status dot
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
   @override
   void initState() {
     super.initState();
-    loadData();
-
-    timer = Timer.periodic(
-      const Duration(milliseconds: 100),
-      (_) => loadData(),
-    );
 
     // Pulsing animation for the anomaly dot
     _pulseController = AnimationController(
@@ -68,33 +58,43 @@ class _HomePageState extends State<HomePage>
     _pulseAnimation = Tween<double>(begin: 0.8, end: 1.2).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+
+    _connectToSocket();
   }
 
-  Future<void> loadData() async {
-    if (_isLoading) return; // prevent overlapping requests
-    setState(() => _isLoading = true);
-    try {
-      final result = await ApiService.fetchData();
-      setState(() {
-        data = result;
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() => _isLoading = false);
+  void _connectToSocket() {
+    setState(() => _isConnected = false);
+
+    _subscription = ApiService.connectToWebSocket().listen(
+      (canData) {
+        if (!mounted) return;
+        setState(() {
+          data = canData;
+          _isConnected = true;
+        });
+      },
+      onError: (error) {
+        debugPrint('WebSocket error: $error');
+        _reconnect();
+      },
+      onDone: () {
+        // Connection closed by server
+        _reconnect();
+      },
+    );
+  }
+
+  void _reconnect() {
+    Future.delayed(const Duration(seconds: 2), () {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Connection error: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        _connectToSocket();
       }
-    }
+    });
   }
 
   @override
   void dispose() {
-    timer?.cancel();
+    _subscription?.cancel();
     _pulseController.dispose();
     super.dispose();
   }
@@ -167,36 +167,35 @@ class _HomePageState extends State<HomePage>
               ),
             ],
           ),
-          // Refresh button with loading animation
-          GestureDetector(
-            onTap: loadData,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.cyanAccent.withOpacity(0.4)),
-                boxShadow: _isLoading
-                    ? [
-                        BoxShadow(
-                          color: Colors.cyanAccent.withOpacity(0.5),
-                          blurRadius: 12,
-                          spreadRadius: 2,
-                        ),
-                      ]
-                    : [],
+          // Connection indicator
+          Row(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _isConnected ? Colors.greenAccent : Colors.redAccent,
+                  boxShadow: [
+                    BoxShadow(
+                      color: (_isConnected
+                              ? Colors.greenAccent
+                              : Colors.redAccent)
+                          .withOpacity(0.8),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
               ),
-              child: _isLoading
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.cyanAccent,
-                      ),
-                    )
-                  : const Icon(Icons.refresh, color: Colors.cyanAccent, size: 20),
-            ),
+              const SizedBox(width: 10),
+              Text(
+                _isConnected ? 'LIVE' : 'WAITING',
+                style: GoogleFonts.shareTechMono(
+                  color: Colors.white54,
+                  fontSize: 12,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -225,30 +224,10 @@ class _HomePageState extends State<HomePage>
 
   // ---------- Main Dashboard ----------
   Widget _buildDashboard(Size size) {
-final canData = data!;
-final prediction = canData.prediction.toLowerCase();
-
-late Color statusColor;
-late String statusText;
-
-switch (prediction) {
-  case 'normal':
-    statusColor = Colors.greenAccent;
-    statusText = 'NORMAL';
-    break;
-  case 'fuzz':
-    statusColor = Colors.orangeAccent;
-    statusText = 'FUZZ';
-    break;
-  case 'dos':
-    statusColor = Colors.redAccent;
-    statusText = 'DOS';
-    break;
-  default:
-    statusColor = Colors.grey;
-    statusText = 'UNKNOWN';
-}
-
+    final canData = data!;
+    final isNormal = canData.prediction.toLowerCase() == 'normal';
+    final statusColor = isNormal ? Colors.greenAccent : Colors.redAccent;
+    final statusText = isNormal ? 'NORMAL' : 'ANOMALY';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -437,8 +416,7 @@ switch (prediction) {
                       value: value,
                       strokeWidth: 6,
                       backgroundColor: Colors.white10,
-                      valueColor:
-                          AlwaysStoppedAnimation<Color>(accentColor),
+                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
                     ),
                   ),
                   Text(
